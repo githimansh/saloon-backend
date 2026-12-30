@@ -1,16 +1,45 @@
-# Manual PostgreSQL maintenance
+# PostgreSQL schema lifecycle
 
-Scripts live under src/main/resources/db. Use schema.sql followed by indexes.sql for an empty database. Do not run sample-data.sql in production.
+## Fresh database
 
-## Upgrade
+Provision a dedicated empty public schema on PostgreSQL 18. Use a schema creator for local development or the split roles in [the deployment guide](../deploy/README.md). Start the backend. Spring Boot runs Flyway before Hibernate validates the mapped expense and payment entities. JDBC handles the other application tables. Hibernate validation alone cannot check every JDBC constraint.
 
-The JDBC refactor requires the updated upgrade.sql on every existing installation, including databases that already have staff. It targets the preceding salon schema and compatible baselines missing staff and the two invoice item staff columns. It uses psql includes, a transaction, repeatable DDL and final audit queries. It cannot infer column meanings from a different product.
+- V1__initial_schema.sql creates the 13 application tables, keys, checks, sequences and defaults.
+- V2__create_indexes.sql adds the 21 application indexes. Primary and unique constraints create the remaining indexes.
+- Neither file seeds data. The separate bootstrap administrator requires explicit environment variables. Never enable SQL startup scripts in addition to Flyway.
+- After release, leave V1 and V2 unchanged. Add the next version for each schema change, update the deployment grants callback as needed and rehearse upgrades and restore on an isolated copy. Keep clean disabled and out-of-order migration off.
 
-The upgrade adds invoices.cancel_reason and cancelled_at, payments.transaction_type and inventory.movement_type, reference_type, reference_id and created_by. The actor references the same salon's account through a composite key. Indexes cover tenant paging, payments by invoice, stock movements, appointment ordering and low stock. Index creation can block writers. Schedule a maintenance window.
+## Adoption of a database without Flyway history
 
-The upgrade leaves historical values unchanged. New checks on existing tables use NOT VALID and apply to future inserts and updates. The final report lists pending constraints, including payment_direction and movement_audit. For each one, compare historical rows against its expression in upgrade.sql. A null transaction type or creator on a legacy record means unknown. Never infer a physical refund or fabricate actors. Keep constraints pending where evidence is missing. After checking the data on a restored copy, validate each compatible check with ALTER TABLE followed by the table name and VALIDATE CONSTRAINT followed by the check name. Resolve any inconsistent totals against source records before modifying legacy invoices. The script does not change balances.
+Never run baseline on the live original as part of discovery. Use the same PostgreSQL 18 client for both comparisons. Obtain explicit authorization before switching any existing installation.
 
-1. Stop writers, take a pg_dump backup and verify a restore on a separate instance. Compare the restored schema with schema.sql. Confirm salon IDs, invoice statuses, item kinds, tenant keys, monetary columns, request UUIDs, counter values, timestamps and historical payment records before continuing. Map any divergent columns on the restored copy first. Ensure the salon counters exceed or equal all issued sequence values.
-2. From the repository root run `psql -h localhost -U salon -d salon -v ON_ERROR_STOP=1 -f src/main/resources/db/upgrade.sql` against the restored database using its host and database name. For Compose use `docker compose cp src/main/resources/db db:/tmp/salon-db` into a fresh directory, then `docker compose exec db psql -U salon -d salon -f /tmp/salon-db/upgrade.sql`. Substitute the configured user.
-3. Review the final audit rows. Existing tables receive NOT VALID checks that apply to new and modified rows. Reconcile orphaned and cross-salon references from original records before serving data. Backfill staff_id and staff_name only with verified same-salon evidence. Leave unknown historical assignments null. Reports label them Unassigned (legacy). Never create fictional staff. Preserve product rows without staff.
-4. Once the audit is empty, run `ALTER TABLE invoice_items VALIDATE CONSTRAINT assigned_staff;` and `ALTER TABLE invoice_items VALIDATE CONSTRAINT valid_assignment;`. Leave the applicable constraint unvalidated while unresolved historical rows remain. Reconcile invoice counts, sales, payment sums and inventory before repeating the verified procedure on the intended instance. Restore the backup if verification fails. Restart writers only after reconciliation.
+1. Check server identity and database name privately. Pause writers for a consistent final snapshot. Run deploy/backup.sh, protect an off-host copy and restore to a new database with deploy/restore.sh. Keep the original intact.
+2. Inspect the copy with read-only psql. Check for pending constraints, additional schemas, extensions, ownership, data validity, sequence values, orphaned references and any existing Flyway history. If history exists, use validation and normal migrations instead of baselining.
+3. Create a fresh empty reference database using the release containing only V1 and V2. Start the application with bootstrap variables absent. Use deploy/compare-baseline.sh with the reference first and the legacy copy second. The script compares public schema definitions, excluding history, ownership and ACLs. Separately verify ownership and permissions. Stop on any discrepancy. The reference must be at version 2 even if newer releases exist.
+4. A full match including indexes permits an explicit baseline at 2 on the restored database only. Set FLYWAY_URL to the restored JDBC URL, FLYWAY_USER to its migration owner and FLYWAY_PASSWORD privately in a short-lived shell. Check the database name again. Do not rely on Spring's DB_URL for this command.
+
+```sh
+export FLYWAY_BASELINE_VERSION=2
+mvn -B org.flywaydb:flyway-maven-plugin:11.20.3:baseline
+unset FLYWAY_BASELINE_VERSION FLYWAY_PASSWORD FLYWAY_URL FLYWAY_USER
+```
+
+5. Set DB_URL to the restored database, provision grants, and start the verified backend. Confirm the BASELINE row at version 2, then check data and sequence continuity across restarts. Compare row counts per tenant, invoice net/GST/paid/due, payment totals, stock and audit history. A baseline records the chosen starting point, it cannot validate objects predating it. Require a verified snapshot and approved cutover before redirecting traffic.
+
+```sql
+BEGIN READ ONLY;
+SELECT current_database(), current_setting('server_version');
+SELECT to_regclass('public.flyway_schema_history');
+SELECT conrelid::regclass, conname FROM pg_constraint
+WHERE connamespace = 'public'::regnamespace AND NOT convalidated;
+SELECT count(*) FROM pg_indexes WHERE schemaname='public';
+COMMIT;
+```
+
+## Older installations
+
+The legacy schema.sql, indexes.sql and upgrade.sql are frozen psql inputs outside db/migration. Only the legacy upgrade path uses their idempotent DDL and psql includes. Do not use them to initialize a new deployment. On a compatible pre-Flyway restored copy only, review upgrade.sql and run it with psql -X -v ON_ERROR_STOP=1 -d COPY -f src/main/resources/db/upgrade.sql as the migration owner. Its checks may be NOT VALID. Investigate each row before validation. Never invent missing actors or payment directions. Resolve schema differences with reviewed changes on the copy, then repeat the comparison. Never use automatic baseline, clean or repair to bypass mismatches.
+
+## Failed migration and rollback
+
+Keep traffic stopped. Inspect the failed version, application log and history. Verify PostgreSQL transactional rollback and preserve an incident backup. Restore a known matching release artifact for checksum drift. Correct unreleased failed SQL only after verifying no deployment applied it. For an applied change use a forward migration or restore a snapshot into a separate database. Reconcile later transactions before switching. See [operations](../deploy/README.md).

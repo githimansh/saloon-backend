@@ -1,2 +1,5 @@
 * text=auto eol=lf
 *.ttf binary
+deploy/*.sh text eol=lf
+deploy/*.service text eol=lf
+deploy/*.timer text eol=lf

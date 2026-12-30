@@ -1,0 +1,22 @@
+create index staff_names on staff(salon_id,lower(full_name));
+create index staff_mobile on staff(salon_id,mobile_number);
+create index staff_status on staff(salon_id,status);
+create index staff_items on invoice_items(salon_id,staff_id);
+create index bill_items on invoice_items(salon_id,invoice_id);
+create index sales_period on invoices(salon_id,status,created_at);
+create index receipts_period on payments(salon_id,created_at);
+create index cost_period on expenses(salon_id,created_at);
+create unique index booking on appointments(salon_id,staff_id,starts) where status='BOOKED';
+
+create index inventory_page on inventory(salon_id,id desc);
+create index payments_page on payments(salon_id,id desc);
+create index invoices_page on invoices(salon_id,id desc);
+create index staff_page on staff(salon_id,id desc);
+create index products_page on products(salon_id,id desc);
+create index customers_page on customers(salon_id,id desc);
+create index services_page on services(salon_id,id desc);
+create index expenses_page on expenses(salon_id,id desc);
+create index payments_invoice on payments(salon_id,invoice_id);
+create index booking_page on appointments(salon_id,starts desc,id desc);
+create index inventory_product on inventory(salon_id,product_id);
+create index stock_alert on products(salon_id,stock,id) where not archived and stock<=threshold;

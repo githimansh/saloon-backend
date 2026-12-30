@@ -37,8 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @SpringBootTest(
     properties = {
-        "spring.sql.init.mode=always",
-        "spring.sql.init.schema-locations=classpath:db/schema.sql,classpath:db/indexes.sql",
+        "spring.flyway.url=${TEST_DB_URL}",
         "spring.datasource.url=${TEST_DB_URL}",
     }
 )
