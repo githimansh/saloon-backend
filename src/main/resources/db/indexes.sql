@@ -1,0 +1,22 @@
+create index if not exists staff_names on staff(salon_id,lower(full_name));
+create index if not exists staff_mobile on staff(salon_id,mobile_number);
+create index if not exists staff_status on staff(salon_id,status);
+create index if not exists staff_items on invoice_items(salon_id,staff_id);
+create index if not exists bill_items on invoice_items(salon_id,invoice_id);
+create index if not exists sales_period on invoices(salon_id,status,created_at);
+create index if not exists receipts_period on payments(salon_id,created_at);
+create index if not exists cost_period on expenses(salon_id,created_at);
+create unique index if not exists booking on appointments(salon_id,staff_id,starts) where status='BOOKED';
+
+create index if not exists inventory_page on inventory(salon_id,id desc);
+create index if not exists payments_page on payments(salon_id,id desc);
+create index if not exists invoices_page on invoices(salon_id,id desc);
+create index if not exists staff_page on staff(salon_id,id desc);
+create index if not exists products_page on products(salon_id,id desc);
+create index if not exists customers_page on customers(salon_id,id desc);
+create index if not exists services_page on services(salon_id,id desc);
+create index if not exists expenses_page on expenses(salon_id,id desc);
+create index if not exists payments_invoice on payments(salon_id,invoice_id);
+create index if not exists booking_page on appointments(salon_id,starts desc,id desc);
+create index if not exists inventory_product on inventory(salon_id,product_id);
+create index if not exists stock_alert on products(salon_id,stock,id) where not archived and stock<=threshold;
